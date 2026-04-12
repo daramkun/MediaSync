@@ -1,18 +1,20 @@
 package `in`.daram.mediasync
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.os.Bundle
-import android.util.Log
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : ComponentActivity(), View.OnClickListener {
     private lateinit var editHost: EditText
@@ -26,7 +28,31 @@ class MainActivity : ComponentActivity(), View.OnClickListener {
 
     private lateinit var sharedPreferences: SharedPreferences
 
+    private val syncReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == SyncService.ACTION_SYNC_PROGRESS) {
+                val notice = intent.getStringExtra(SyncService.EXTRA_NOTICE) ?: ""
+                val file = intent.getStringExtra(SyncService.EXTRA_FILE) ?: ""
+                val progressVal = intent.getIntExtra(SyncService.EXTRA_PROGRESS, 0)
+                val maxVal = intent.getIntExtra(SyncService.EXTRA_MAX, 0)
+                val indeterminate = intent.getBooleanExtra(SyncService.EXTRA_INDETERMINATE, false)
+                val stateOn = intent.hasExtra(SyncService.EXTRA_STATE_ON) && intent.getBooleanExtra(SyncService.EXTRA_STATE_ON, true)
+
+                textNotice.text = notice
+                textFile.text = file
+                progress.isIndeterminate = indeterminate
+                progress.max = maxVal
+                progress.progress = progressVal
+
+                if (intent.hasExtra(SyncService.EXTRA_STATE_ON)) {
+                    setState(stateOn)
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
         sharedPreferences = getPreferences(Context.MODE_PRIVATE)
@@ -34,6 +60,13 @@ class MainActivity : ComponentActivity(), View.OnClickListener {
         requestPermissions(this)
 
         setContentView(R.layout.main_layout)
+
+        val mainView = findViewById<View>(R.id.main)
+        ViewCompat.setOnApplyWindowInsetsListener(mainView) { v, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
+            insets
+        }
 
         editHost = findViewById(R.id.edit_host)
         editUsername = findViewById(R.id.edit_username)
@@ -66,6 +99,19 @@ class MainActivity : ComponentActivity(), View.OnClickListener {
         }
 
         buttonSync.setOnClickListener(this)
+
+        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(SyncService.ACTION_SYNC_PROGRESS)
+        registerReceiver(syncReceiver, filter, RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        unregisterReceiver(syncReceiver)
     }
 
     override fun onClick(view: View?) {
@@ -95,99 +141,14 @@ class MainActivity : ComponentActivity(), View.OnClickListener {
             apply()
         }
 
-        CoroutineScope(Dispatchers.IO).launch {
-            textNotice.text = getString(R.string.notice_connecting_to_host)
-
-            try {
-                val connection = connectToMusicListFileAsync(hostText, usernameText, passwordText)
-                if (connection == null) {
-                    runOnUiThread {
-                        textNotice.text = getString(R.string.notice_failed_connect_to_host)
-                    }
-                    return@launch
-                }
-
-                runOnUiThread {
-                    progress.isIndeterminate = true
-                    textNotice.text = getString(R.string.notice_receiving_filelist)
-                }
-                val m3u8List = downloadMusicListFileAsync(hostText, connection)
-                if (m3u8List.isEmpty()) {
-                    runOnUiThread {
-                        textNotice.text = getString(R.string.notice_failed_download_playlist)
-                    }
-                    return@launch
-                }
-
-                runOnUiThread {
-                    progress.isIndeterminate = true
-                    textNotice.text = getString(R.string.notice_compare_to_filelist)
-                }
-                val musicDirPath = getMusicFolderPath(this@MainActivity) ?: return@launch
-                val fileList = getMusicFolderFiles(this@MainActivity)
-
-                Log.i("MediaSync", "Compare File list for delete local storage...")
-                val deleteList = compareFileListAsync(musicDirPath, fileList, hostText, m3u8List)
-                Log.i("MediaSync", "Compare File list for download from network...")
-                val downloadList = compareFileListAsync(hostText, m3u8List, musicDirPath, fileList)
-
-                runOnUiThread {
-                    textFile.text = ""
-                    textNotice.text = getString(R.string.notice_delete_files)
-                    progress.isIndeterminate = false
-                    progress.min = 0
-                    progress.max = deleteList.size
-                    progress.progress = 0
-                }
-                for (file in deleteList) {
-                    runOnUiThread {
-                        textFile.text = file
-                    }
-                    Log.i("MediaSync", "Trying to delete file: $file")
-                    val succeed = deleteFileAsync(file)
-                    if (succeed) {
-                        Log.i("MediaSync", "SUCCEED")
-                    } else {
-                        Log.e("MediaSync", "FAILED")
-                    }
-                    runOnUiThread {
-                        ++progress.progress;
-                    }
-                }
-
-                runOnUiThread {
-                    textFile.text = ""
-                    textNotice.text = getString(R.string.notice_downloading_files)
-                    progress.isIndeterminate = false
-                    progress.min = 0
-                    progress.max = downloadList.size
-                    progress.progress = 0
-                }
-                for (file in downloadList) {
-                    runOnUiThread {
-                        textFile.text = file
-                    }
-                    Log.i("MediaSync", "Trying to download file: $file")
-                    downloadMusicFileAsync(hostText, usernameText, passwordText, file, musicDirPath)
-                    runOnUiThread {
-                        ++progress.progress;
-                    }
-                }
-
-                Log.i("MediaSync", "Done.")
-
-                runOnUiThread {
-                    textNotice.text = getString(R.string.notice_done)
-                }
-            } finally {
-                runOnUiThread {
-                    setState(true)
-                    textFile.text = ""
-                    progress.progress = 0
-                    progress.isIndeterminate = false
-                }
-            }
+        val intent = Intent(this, SyncService::class.java).apply {
+            action = SyncService.ACTION_START_SYNC
+            putExtra(SyncService.EXTRA_HOST, hostText)
+            putExtra(SyncService.EXTRA_USERNAME, usernameText)
+            putExtra(SyncService.EXTRA_PASSWORD, passwordText)
         }
+
+        startForegroundService(intent)
     }
 
     private fun setState(on: Boolean) {

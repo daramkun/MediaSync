@@ -6,7 +6,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Environment
-import android.os.Environment.DIRECTORY_MUSIC
 import android.os.storage.StorageManager
 import android.util.Base64
 import android.util.Log
@@ -90,8 +89,8 @@ private fun enumerateFolderFiles(root: File, result: ArrayList<String>) {
 fun compareFileList(host: String, hostFiles: Array<String>, guest: String, guestFiles: Array<String>): Array<String> {
     val result = ArrayList<String>(128)
 
-    val hostLength = host.length + (if (host.endsWith('/')) 1 else 0)
-    val guestLength = guest.length + (if (host.endsWith('/')) 1 else 0)
+    val hostLength = host.length + (if (host.endsWith('/')) 0 else 1)
+    val guestLength = guest.length + (if (guest.endsWith('/')) 0 else 1)
 
     for (hostFile in hostFiles) {
         val hostFileRelative = hostFile.substring(hostLength)
@@ -188,7 +187,7 @@ fun downloadMusicFile(host: String, username: String, password: String, file: St
     if (connection.responseCode != 200)
         return
 
-    val hostLength = host.length + (if (host.endsWith('/')) 1 else 0)
+    val hostLength = host.length + (if (host.endsWith('/')) 0 else 1)
     val fileWithoutHost = file.substring(hostLength)
     val localFile = File("$targetDir/$fileWithoutHost")
     localFile.parentFile?.mkdirs()
