@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class SyncService : Service() {
     private val serviceJob = SupervisorJob()
@@ -28,7 +29,8 @@ class SyncService : Service() {
         const val EXTRA_HOST = "EXTRA_HOST"
         const val EXTRA_USERNAME = "EXTRA_USERNAME"
         const val EXTRA_PASSWORD = "EXTRA_PASSWORD"
-        
+        const val EXTRA_PLAYLIST_ID = "EXTRA_PLAYLIST_ID"
+
         const val ACTION_SYNC_PROGRESS = "ACTION_SYNC_PROGRESS"
         const val EXTRA_NOTICE = "EXTRA_NOTICE"
         const val EXTRA_FILE = "EXTRA_FILE"
@@ -48,9 +50,10 @@ class SyncService : Service() {
             val host = intent.getStringExtra(EXTRA_HOST) ?: ""
             val username = intent.getStringExtra(EXTRA_USERNAME) ?: ""
             val password = intent.getStringExtra(EXTRA_PASSWORD) ?: ""
+            val playlistId = intent.getStringExtra(EXTRA_PLAYLIST_ID) ?: ""
 
             startForegroundServiceWithNotification()
-            startSync(host, username, password)
+            startSync(host, username, password, playlistId)
         }
         return START_NOT_STICKY
     }
@@ -115,45 +118,34 @@ class SyncService : Service() {
         sendBroadcast(intent)
     }
 
-    private fun startSync(hostText: String, usernameText: String, passwordText: String) {
+    private fun startSync(hostText: String, usernameText: String, passwordText: String, playlistId: String) {
         serviceScope.launch {
             try {
                 sendProgressBroadcast(getString(R.string.notice_connecting_to_host))
                 updateNotification(getString(R.string.notice_connecting_to_host), "")
 
-                val connection = connectToMusicListFileAsync(hostText, usernameText, passwordText)
-                if (connection == null) {
-                    val msg = getString(R.string.notice_failed_connect_to_host)
-                    sendProgressBroadcast(msg, stateOn = true)
-                    updateNotification(msg, "", indeterminate = false)
-                    stopForeground(STOP_FOREGROUND_DETACH)
-                    stopSelf()
-                    return@launch
-                }
-
                 sendProgressBroadcast(getString(R.string.notice_receiving_filelist), indeterminate = true)
                 updateNotification(getString(R.string.notice_receiving_filelist), "")
-                
-                val m3u8List = downloadMusicListFileAsync(hostText, connection)
-                if (m3u8List.isEmpty()) {
+
+                val tracks = withContext(Dispatchers.IO) { fetchPlaylistTracks(hostText, usernameText, passwordText, playlistId) }
+                if (tracks.isEmpty()) {
+                    // 빈 재생목록으로 로컬 음악이 전부 삭제되는 것을 방지
                     val msg = getString(R.string.notice_failed_download_playlist)
                     sendProgressBroadcast(msg, stateOn = true)
                     updateNotification(msg, "", indeterminate = false)
-                    stopForeground(STOP_FOREGROUND_DETACH)
-                    stopSelf()
                     return@launch
                 }
 
                 sendProgressBroadcast(getString(R.string.notice_compare_to_filelist), indeterminate = true)
                 updateNotification(getString(R.string.notice_compare_to_filelist), "")
-                
-                val musicDirPath = getMusicFolderPath(this@SyncService)
-                val fileList = getMusicFolderFiles(this@SyncService)
 
-                Log.i("MediaSync", "Compare File list for delete local storage...")
-                val deleteList = compareFileListAsync(musicDirPath, fileList, hostText, m3u8List)
-                Log.i("MediaSync", "Compare File list for download from network...")
-                val downloadList = compareFileListAsync(hostText, m3u8List, musicDirPath, fileList)
+                val musicDirPath = getMusicFolderPath(this@SyncService)
+                val localFiles = toRelativePaths(musicDirPath, getMusicFolderFiles(this@SyncService))
+                val remoteTracks = tracks.associateBy { it.path }
+
+                val deleteList = localFiles.filterKeys { it !in remoteTracks }.values.toList()
+                val downloadList = tracks.filter { it.path !in localFiles }
+                Log.i("MediaSync", "To delete: ${deleteList.size}, to download: ${downloadList.size}")
 
                 val noticeDelete = getString(R.string.notice_delete_files)
                 sendProgressBroadcast(noticeDelete, progress = 0, max = deleteList.size, indeterminate = false)
@@ -179,12 +171,13 @@ class SyncService : Service() {
                 updateNotification(noticeDownload, "", 0, downloadList.size, false)
                 
                 currentProgress = 0
-                for (file in downloadList) {
-                    sendProgressBroadcast(noticeDownload, file, currentProgress, downloadList.size, false)
-                    updateNotification(noticeDownload, file, currentProgress, downloadList.size, false)
-                    
-                    Log.i("MediaSync", "Trying to download file: $file")
-                    downloadMusicFileAsync(hostText, usernameText, passwordText, file, musicDirPath)
+                for (track in downloadList) {
+                    sendProgressBroadcast(noticeDownload, track.path, currentProgress, downloadList.size, false)
+                    updateNotification(noticeDownload, track.path, currentProgress, downloadList.size, false)
+
+                    Log.i("MediaSync", "Trying to download file: ${track.path}")
+                    val ok = withContext(Dispatchers.IO) { downloadTrack(hostText, usernameText, passwordText, track, musicDirPath) }
+                    if (!ok) Log.e("MediaSync", "Download FAILED: ${track.path}")
                     currentProgress++
                 }
 

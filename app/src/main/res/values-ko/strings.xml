@@ -5,7 +5,7 @@
     <string name="text_username">사용자명</string>
     <string name="text_password">비밀번호</string>
 
-    <string name="texthint_host">웹 호스트 주소</string>
+    <string name="texthint_host">Navidrome 주소</string>
     <string name="texthint_username">사용자명</string>
     <string name="texthint_password">비밀번호</string>
 
@@ -22,4 +22,11 @@
     <string name="notice_failed_because_no_permission">권한이 필요함.</string>
     <string name="notice_failed_connect_to_host">호스트에 연결 실패.</string>
     <string name="notice_failed_download_playlist">재생목록 파일 다운로드 실패.</string>
+
+    <string name="text_playlist">재생목록</string>
+    <string name="button_load_playlists">재생목록 불러오기</string>
+    <string name="notice_loading_playlists">재생목록 불러오는 중…</string>
+    <string name="notice_playlists_loaded">동기화할 재생목록을 선택하세요.</string>
+    <string name="notice_no_playlists">재생목록이 없습니다.</string>
+    <string name="notice_select_playlist">먼저 재생목록을 불러와 선택하세요.</string>
 </resources>

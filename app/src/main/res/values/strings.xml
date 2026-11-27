@@ -5,9 +5,9 @@
     <string name="text_username">Username</string>
     <string name="text_password">Password</string>
 
-    <string name="texthint_host">Web Host</string>
-    <string name="texthint_username">Web Username</string>
-    <string name="texthint_password">Web Password</string>
+    <string name="texthint_host">Navidrome URL</string>
+    <string name="texthint_username">Username</string>
+    <string name="texthint_password">Password</string>
 
     <string name="edit_host_initial">https://</string>
     <string name="button_text">Sync</string>
@@ -22,4 +22,11 @@
     <string name="notice_failed_because_no_permission">Permission required.</string>
     <string name="notice_failed_connect_to_host">Failed connect to host.</string>
     <string name="notice_failed_download_playlist">Failed to download Playlist file.</string>
+
+    <string name="text_playlist">Playlist</string>
+    <string name="button_load_playlists">Load playlists</string>
+    <string name="notice_loading_playlists">Loading playlists…</string>
+    <string name="notice_playlists_loaded">Select a playlist to sync.</string>
+    <string name="notice_no_playlists">No playlists found.</string>
+    <string name="notice_select_playlist">Load and select a playlist first.</string>
 </resources>

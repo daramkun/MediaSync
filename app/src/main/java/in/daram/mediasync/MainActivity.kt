@@ -7,14 +7,20 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.os.Bundle
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ProgressBar
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity(), View.OnClickListener {
     private lateinit var editHost: EditText
@@ -25,6 +31,9 @@ class MainActivity : ComponentActivity(), View.OnClickListener {
     private lateinit var textNotice: TextView
     private lateinit var textFile: TextView
     private lateinit var buttonSync: Button
+    private lateinit var buttonLoad: Button
+    private lateinit var spinnerPlaylist: Spinner
+    private var playlists: List<Playlist> = emptyList()
 
     private lateinit var sharedPreferences: SharedPreferences
 
@@ -76,6 +85,8 @@ class MainActivity : ComponentActivity(), View.OnClickListener {
         textNotice = findViewById(R.id.text_notice)
         textFile = findViewById(R.id.text_file)
         buttonSync = findViewById(R.id.sync_button)
+        buttonLoad = findViewById(R.id.load_button)
+        spinnerPlaylist = findViewById(R.id.spinner_playlist)
 
         progress.min = 0
         progress.max = 1
@@ -99,6 +110,7 @@ class MainActivity : ComponentActivity(), View.OnClickListener {
         }
 
         buttonSync.setOnClickListener(this)
+        buttonLoad.setOnClickListener(this)
 
         requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
     }
@@ -115,11 +127,55 @@ class MainActivity : ComponentActivity(), View.OnClickListener {
     }
 
     override fun onClick(view: View?) {
-        if (view != buttonSync)
-            return
+        when (view) {
+            buttonLoad -> loadPlaylists()
+            buttonSync -> startSync()
+        }
+    }
 
+    private fun loadPlaylists() {
+        val hostText = editHost.text.toString()
+        val usernameText = editUsername.text.toString()
+        val passwordText = editPassword.text.toString()
+
+        setState(false)
+        textNotice.text = getString(R.string.notice_loading_playlists)
+        textFile.text = ""
+
+        lifecycleScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) { fetchPlaylists(hostText, usernameText, passwordText) }
+            }
+            setState(true)
+
+            result.onFailure {
+                textNotice.text = "Error: ${it.message}"
+            }.onSuccess { list ->
+                playlists = list
+                spinnerPlaylist.adapter = ArrayAdapter(
+                    this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                    list.map { "${it.name} (${it.songCount})" }
+                )
+                val savedId = sharedPreferences.getString("PLAYLIST_ID", null)
+                val index = list.indexOfFirst { it.id == savedId }
+                if (index >= 0) spinnerPlaylist.setSelection(index)
+
+                textNotice.text = getString(
+                    if (list.isEmpty()) R.string.notice_no_playlists else R.string.notice_playlists_loaded
+                )
+            }
+        }
+    }
+
+    private fun startSync() {
         if (!checkPermissions(this)) {
             textNotice.text = getString(R.string.notice_failed_because_no_permission)
+            return
+        }
+
+        val playlist = playlists.getOrNull(spinnerPlaylist.selectedItemPosition)
+        if (playlist == null) {
+            textNotice.text = getString(R.string.notice_select_playlist)
             return
         }
 
@@ -138,6 +194,7 @@ class MainActivity : ComponentActivity(), View.OnClickListener {
             putString("HOST", hostText)
             putString("USERNAME", usernameText)
             putString("PASSWORD", passwordText)
+            putString("PLAYLIST_ID", playlist.id)
             apply()
         }
 
@@ -146,6 +203,7 @@ class MainActivity : ComponentActivity(), View.OnClickListener {
             putExtra(SyncService.EXTRA_HOST, hostText)
             putExtra(SyncService.EXTRA_USERNAME, usernameText)
             putExtra(SyncService.EXTRA_PASSWORD, passwordText)
+            putExtra(SyncService.EXTRA_PLAYLIST_ID, playlist.id)
         }
 
         startForegroundService(intent)
@@ -156,5 +214,7 @@ class MainActivity : ComponentActivity(), View.OnClickListener {
         editUsername.isEnabled = on
         editPassword.isEnabled = on
         buttonSync.isEnabled = on
+        buttonLoad.isEnabled = on
+        spinnerPlaylist.isEnabled = on
     }
 }
